@@ -1,0 +1,59 @@
+substitutions:
+  _REGION: europe-west1
+  _SERVICE: flagsmith-python-poc
+  _AR_REPOSITORY: cloud-run
+  _IMAGE: flagsmith-python-poc
+  _FLAGSMITH_API_URL: https://edge.api.flagsmith.com/api/v1/
+  _FLAGSMITH_ENVIRONMENT_KEY_SECRET: flagsmith-environment-key
+  _FLAGS_LOCAL_EVALUATION: "false"
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  substitutionOption: ALLOW_LOOSE
+
+steps:
+  - id: test
+    name: python:3.13-slim
+    entrypoint: bash
+    args:
+      - -ceu
+      - |
+        python -m pip install --upgrade pip
+        python -m pip install -r requirements.txt
+        pytest
+        ruff check .
+
+  - id: build-image
+    name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --target
+      - runtime
+      - -t
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPOSITORY}/${_IMAGE}:$SHORT_SHA
+      - .
+
+  - id: push-image
+    name: gcr.io/cloud-builders/docker
+    args:
+      - push
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPOSITORY}/${_IMAGE}:$SHORT_SHA
+
+  - id: deploy-cloud-run
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_SERVICE}
+      - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPOSITORY}/${_IMAGE}:$SHORT_SHA
+      - --region=${_REGION}
+      - --platform=managed
+      - --allow-unauthenticated
+      - --port=8080
+      - --set-env-vars=APP_ENV=cloud-run,FLAGSMITH_API_URL=${_FLAGSMITH_API_URL},FLAGSMITH_ENABLE_LOCAL_EVALUATION=${_FLAGS_LOCAL_EVALUATION}
+      - --set-secrets=FLAGSMITH_ENVIRONMENT_KEY=${_FLAGSMITH_ENVIRONMENT_KEY_SECRET}:latest
+
+images:
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPOSITORY}/${_IMAGE}:$SHORT_SHA
+
